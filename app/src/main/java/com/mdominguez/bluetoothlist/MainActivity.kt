@@ -14,11 +14,18 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import android.Manifest
 import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
 import android.content.pm.PackageManager
+import android.widget.Toast
+import androidx.core.content.ContextCompat
 
 class MainActivity : AppCompatActivity() {
 
-    private val REQUEST_BLUETOOTH_PERMISSION = 100
+    private val REQUEST_CODE_BLUETOOTH = 100
+
+    private lateinit var recyclerView: RecyclerView
+    private lateinit var adapter: DeviceAdapter
+    private val dataset = mutableListOf<Device>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -30,27 +37,39 @@ class MainActivity : AppCompatActivity() {
             insets
         }
 
-        if (needsBluetoothPermission()) {
-            requestBluetoothPermission()
-        } else {
-            loadBluetoothDevices()
+        recyclerView = findViewById(R.id.recyclerView)
+        recyclerView.layoutManager = LinearLayoutManager(this)
+
+        adapter = DeviceAdapter(dataset) {device ->
+            showDeviceDialog(device)
         }
+
+        recyclerView.adapter = adapter
+        requestBluetoothPermissionAndUpdate()
     }
 
-    private fun needsBluetoothPermission(): Boolean {
-        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                ActivityCompat.checkSelfPermission(
-                    this,
-                    Manifest.permission.BLUETOOTH_CONNECT
-                ) != PackageManager.PERMISSION_GRANTED
-    }
+    private fun requestBluetoothPermissionAndUpdate() {
+        val permission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            // Android 12+ requereix BLUETOOTH_CONNECT
+            Manifest.permission.BLUETOOTH_CONNECT
+        } else {
+            // Versions anteriors
+            Manifest.permission.BLUETOOTH
+        }
 
-    private fun requestBluetoothPermission() {
-        ActivityCompat.requestPermissions(
-            this,
-            arrayOf(Manifest.permission.BLUETOOTH_CONNECT),
-            REQUEST_BLUETOOTH_PERMISSION
-        )
+        if (ContextCompat.checkSelfPermission(this, permission) !=
+            PackageManager.PERMISSION_GRANTED) {
+
+            // Demanar el permís
+            ActivityCompat.requestPermissions(
+                this,
+                arrayOf(permission),
+                REQUEST_CODE_BLUETOOTH
+            )
+        } else {
+            // Permís ja concedit - llegir dispositius
+            updatePairedDevices()
+        }
     }
 
     override fun onRequestPermissionsResult(
@@ -60,12 +79,20 @@ class MainActivity : AppCompatActivity() {
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
 
-        if (requestCode == REQUEST_BLUETOOTH_PERMISSION && grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-            loadBluetoothDevices()
+        if (requestCode == REQUEST_CODE_BLUETOOTH) {
+            if (grantResults.isNotEmpty() && grantResults[0] ==
+                PackageManager.PERMISSION_GRANTED) {
+                // Permís concedit - llegir dispositius
+                updatePairedDevices()
+            } else {
+                // Permís denegat
+                Toast.makeText(this, "Permís necessari per a llegir Bluetooth",
+                    Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
-    private fun loadBluetoothDevices() {
+    fun updatePairedDevices() {
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
             ActivityCompat.checkSelfPermission(
@@ -76,29 +103,35 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
+        // empty list
+        dataset.clear()
+
+        // update list
         val bluetoothAdapter = BluetoothAdapter.getDefaultAdapter()
-        val deviceList = mutableListOf<Device>()
 
-        if (bluetoothAdapter != null && bluetoothAdapter.isEnabled) {
-            val pairedDevices = bluetoothAdapter.bondedDevices
-
-            for (singleDevice in pairedDevices) {
-                val name = singleDevice.name ?: "Dispositivo desconocido"
-                val mac = singleDevice.address
-                deviceList.add(Device(name, mac))
-            }
+        for( elem in bluetoothAdapter.bondedDevices.filter { device ->
+            // Filtrar per dispositius BLE
+            device.type == BluetoothDevice.DEVICE_TYPE_LE ||
+                    device.type == BluetoothDevice.DEVICE_TYPE_DUAL ||
+                    device.type == BluetoothDevice.DEVICE_TYPE_UNKNOWN
+        } ) {
+            val name = elem.name ?: "Dispositivo desconocido"
+            val mac = elem.address
+            // afegim element al dataset
+            dataset.add( Device(name, mac) )
         }
 
-        val recyclerView = findViewById<RecyclerView>(R.id.recyclerView)
-        recyclerView.layoutManager = LinearLayoutManager(this)
 
-        val adapter = DeviceAdapter(deviceList) { device ->
-            showDeviceDialog(device)
+        // Si no filtro cierto tipo de conexiones de bluetooth
+        /*
+        for( elem in bluetoothAdapter.bondedDevices ) {
+            val name = elem.name ?: "Dispositivo desconocido"
+            val mac = elem.address
+            // afegim element al dataset
+            dataset.add( Device(name, mac) )
         }
-
-        recyclerView.adapter = adapter
+        */
     }
-
 
     private fun showDeviceDialog(device: Device) {
         val view = LayoutInflater.from(this).inflate(R.layout.device_dialog, null)
