@@ -15,12 +15,14 @@ import androidx.recyclerview.widget.RecyclerView
 import android.Manifest
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothGatt
 import android.content.pm.PackageManager
 import android.widget.Toast
 import androidx.core.content.ContextCompat
+import java.io.File
 
-class MainActivity : AppCompatActivity() {
-
+class MainActivity : AppCompatActivity(), BLEconnDialog.BLEConnectionCallback {
+    lateinit var bleDialog: BLEconnDialog
     private val REQUEST_CODE_BLUETOOTH = 100
 
     private lateinit var recyclerView: RecyclerView
@@ -40,8 +42,36 @@ class MainActivity : AppCompatActivity() {
         recyclerView = findViewById(R.id.recyclerView)
         recyclerView.layoutManager = LinearLayoutManager(this)
 
-        adapter = DeviceAdapter(dataset) {device ->
-            showDeviceDialog(device)
+        adapter = DeviceAdapter(dataset) { device ->
+            // Convertir Device a BluetoothDevice
+            val bluetoothAdapter = BluetoothAdapter.getDefaultAdapter()
+
+            // Verificar permisos primero
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                if (ContextCompat.checkSelfPermission(
+                        this,
+                        Manifest.permission.BLUETOOTH_CONNECT
+                    ) == PackageManager.PERMISSION_GRANTED
+                ) {
+
+                    val bluetoothDevice = bluetoothAdapter.getRemoteDevice(device.mac)
+                    showBLEDialog(bluetoothDevice) // ← CORRECTO: Pasa BluetoothDevice
+
+                } else {
+                    // Solicitar permiso
+                    ActivityCompat.requestPermissions(
+                        this,
+                        arrayOf(Manifest.permission.BLUETOOTH_CONNECT),
+                        REQUEST_CODE_BLUETOOTH
+                    )
+                    Toast.makeText(this, "Necesitas permisos para conectar", Toast.LENGTH_SHORT)
+                        .show()
+                }
+            } else {
+                // Para versiones anteriores a Android 12
+                val bluetoothDevice = bluetoothAdapter.getRemoteDevice(device.mac)
+                showBLEDialog(bluetoothDevice) // ← CORRECTO: Pasa BluetoothDevice
+            }
         }
 
         recyclerView.adapter = adapter
@@ -92,6 +122,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+
     fun updatePairedDevices() {
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
@@ -133,6 +164,7 @@ class MainActivity : AppCompatActivity() {
         */
     }
 
+    /*
     private fun showDeviceDialog(device: Device) {
         val view = LayoutInflater.from(this).inflate(R.layout.device_dialog, null)
 
@@ -144,5 +176,54 @@ class MainActivity : AppCompatActivity() {
             .setView(view)
             .setPositiveButton("Cerrar",null)
             .show()
+    }
+    */
+
+    // DIALOG : cridar aquesta funció per mostrar-lo
+////////////////////////////////////////////////
+    private fun showBLEDialog(device: BluetoothDevice) {
+        bleDialog = BLEconnDialog(this, device, this)
+        bleDialog?.apply {
+            setCancelable(false)
+            setOnCancelListener {
+                onConnectionCancelled()
+            }
+            show()
+        }
+    }
+
+    // DIALOG CALLBACKS
+///////////////////////////////
+    override fun onConnectionSuccess(gatt: BluetoothGatt) {
+        runOnUiThread {
+            Toast.makeText(this, "Connectat amb èxit!", Toast.LENGTH_SHORT).show()
+            // Aquí pots fer operacions amb el gatt connectat
+            // Per exemple: llegir/escribre característiques
+        }
+    }
+
+    override fun onConnectionFailed(error: String) {
+        runOnUiThread {
+            Toast.makeText(this, "Error de connexió: $error", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    override fun onConnectionCancelled() {
+        runOnUiThread {
+            Toast.makeText(this, "Connexió cancel·lada", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    override fun onReceivedImage(file: File) {
+        runOnUiThread {
+            val filename = file.name
+            Toast.makeText(this, "Imatge rebuda: $filename", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    // Aquesta callback és de l'Activity
+    override fun onDestroy() {
+        super.onDestroy()
+        bleDialog?.dismiss()
     }
 }
